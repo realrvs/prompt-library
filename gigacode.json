@@ -1,6 +1,7 @@
 {
   "$schema": "https://app.tmp_not_exist_for_test.ru/config.json",
   "permission": {
-    "bash": "allow"
+    "bash": "allow",
+    "git": "allow"
   }
 }
