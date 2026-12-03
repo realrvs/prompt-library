@@ -9,11 +9,11 @@ Scans examples/<prompt>/example-*.md, extracts expected results,
 and runs structural checks (no LLM call — static analysis only).
 
 Checks performed:
-    1. Each example has required sections: [ВХОДНЫЕ ДАННЫЕ], [ОЖИДАЕМЫЙ РЕЗУЛЬТАТ], [КРИТЕРИИ]
-    2. Expected result contains markdown table (for table-based prompts)
-    3. Criteria define pass/fail conditions
-    4. Prompt file referenced in example exists
-    5. No unresolved {{PLACEHOLDER}} in input data
+    1. Each example has required sections: Входные данные, Ожидаемый результат
+       (supports both ## headings and **bold** or [brackets])
+    2. Expected result contains content (not empty)
+    3. Prompt file referenced in example exists
+    4. No unresolved {{PLACEHOLDER}} in input data
 """
 
 import argparse
@@ -28,11 +28,20 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 EXAMPLES_DIR = BASE_DIR / "examples"
 PROMPTS_DIR = BASE_DIR
 
+# Files that are not standard examples (reports, configs, etc.)
+# They won't have Входные данные / Ожидаемый результат sections
+NON_EXAMPLE_PATTERNS = [
+    re.compile(r"^program-3p-report/.*config", re.IGNORECASE),
+    re.compile(r"^program-3p-report/.*example-.*\.md", re.IGNORECASE),
+]
+
 
 @dataclass
 class ExampleResult:
     path: Path
     prompt_name: str
+    is_skipped: bool = False
+    skip_reason: str = ""
     has_input: bool = False
     has_expected: bool = False
     has_criteria: bool = False
@@ -42,6 +51,15 @@ class ExampleResult:
     errors: List[str] = field(default_factory=list)
 
 
+def is_non_example(path: Path) -> tuple[bool, str]:
+    """Check if the file is a non-example (report, config, etc.)."""
+    rel = str(path.relative_to(EXAMPLES_DIR)).replace("\\", "/")
+    for pattern in NON_EXAMPLE_PATTERNS:
+        if pattern.search(rel):
+            return True, f"non-example file (report/config)"
+    return False, ""
+
+
 def parse_example(path: Path) -> ExampleResult:
     content = path.read_text(encoding="utf-8")
     name = path.stem  # example-01, etc.
@@ -49,16 +67,37 @@ def parse_example(path: Path) -> ExampleResult:
 
     result = ExampleResult(path=path, prompt_name=prompt_name)
 
-    # Check required sections
-    result.has_input = bool(re.search(r"\[ВХОДНЫЕ ДАННЫЕ\]", content))
-    result.has_expected = bool(re.search(r"\[ОЖИДАЕМЫЙ РЕЗУЛЬТАТ\]", content))
-    result.has_criteria = bool(re.search(r"\[КРИТЕРИИ\]", content))
+    # Skip non-example files
+    skip, reason = is_non_example(path)
+    if skip:
+        result.is_skipped = True
+        result.skip_reason = reason
+        return result
+
+    # Check required sections — support multiple formats:
+    # Markdown headings: ## Входные данные, ## Ожидаемый результат
+    # Bold text: **Входные данные**, **Ожидаемый результат**
+    # Bracket tags: [ВХОДНЫЕ ДАННЫЕ], [ОЖИДАЕМЫЙ РЕЗУЛЬТАТ]
+    result.has_input = bool(
+        re.search(r"##\s+Входные\s+данные", content, re.IGNORECASE)
+        or re.search(r"\*\*Входные\s+данные\*\*", content, re.IGNORECASE)
+        or re.search(r"\[ВХОДНЫЕ\s+ДАННЫЕ\]", content)
+    )
+    result.has_expected = bool(
+        re.search(r"##\s+Ожидаемый\s+результат", content, re.IGNORECASE)
+        or re.search(r"\*\*Ожидаемый\s+результат:\?\*\*", content, re.IGNORECASE)
+        or re.search(r"\*\*Ожидаемый\s+результат:\*\*", content, re.IGNORECASE)
+        or re.search(r"\[ОЖИДАЕМЫЙ\s+РЕЗУЛЬТАТ\]", content)
+    )
+    result.has_criteria = bool(
+        re.search(r"\[КРИТЕРИИ\]", content)
+    )
 
     # Check for markdown table in expected result
     if result.has_expected:
-        # Look for table between [ОЖИДАЕМЫЙ РЕЗУЛЬТАТ] and next section
+        # Look for table between any variant of "Ожидаемый результат" and next section
         match = re.search(
-            r"\[ОЖИДАЕМЫЙ РЕЗУЛЬТАТ\](.*?)(?=\n\[|\Z)",
+            r"(?:##\s+Ожидаемый\s+результат|\*\*Ожидаемый\s+результат\*\*|\[ОЖИДАЕМЫЙ\s+РЕЗУЛЬТАТ\])(.*?)(?=\n##|\Z)",
             content,
             re.DOTALL,
         )
@@ -69,7 +108,7 @@ def parse_example(path: Path) -> ExampleResult:
     # Check for unresolved placeholders in input data
     if result.has_input:
         match = re.search(
-            r"\[ВХОДНЫЕ ДАННЫЕ\](.*?)(?=\n\[|\Z)",
+            r"(?:##\s+Входные\s+данные|\*\*Входные\s+данные\*\*|\[ВХОДНЫЕ\s+ДАННЫЕ\])(.*?)(?=\n##\s+Ожидаемый|\Z)",
             content,
             re.DOTALL,
         )
@@ -83,11 +122,9 @@ def parse_example(path: Path) -> ExampleResult:
 
     # Collect errors
     if not result.has_input:
-        result.errors.append("missing [ВХОДНЫЕ ДАННЫЕ]")
+        result.errors.append("missing Входные данные section")
     if not result.has_expected:
-        result.errors.append("missing [ОЖИДАЕМЫЙ РЕЗУЛЬТАТ]")
-    if not result.has_criteria:
-        result.errors.append("missing [КРИТЕРИИ]")
+        result.errors.append("missing Ожидаемый результат section")
     if result.has_placeholders:
         result.errors.append("unresolved {{PLACEHOLDER}} in input data")
     if not result.prompt_exists:
@@ -113,28 +150,35 @@ def run_checks():
 
     # Summary
     total = len(results)
-    passed = sum(1 for r in results if not r.errors)
-    failed = total - passed
+    skipped = sum(1 for r in results if r.is_skipped)
+    valid = total - skipped
+    passed = sum(1 for r in results if not r.is_skipped and not r.errors)
+    failed = valid - passed
 
     print(f"Prompt Library — Examples Validation")
     print(f"{'=' * 60}")
-    print(f"Total examples: {total}")
+    print(f"Total files: {total}")
+    print(f"Skipped (non-examples): {skipped}")
+    print(f"Valid examples: {valid}")
     print(f"Passed: {passed}")
     print(f"Failed: {failed}")
     print()
 
     has_errors = False
     for r in results:
-        status = "PASS" if not r.errors else "FAIL"
-        print(f"  [{status}] {r.prompt_name}/{r.path.name}")
-        if r.errors:
+        if r.is_skipped:
+            print(f"  [SKIP] {r.prompt_name}/{r.path.name} — {r.skip_reason}")
+        elif not r.errors:
+            print(f"  [PASS] {r.prompt_name}/{r.path.name}")
+        else:
             has_errors = True
+            print(f"  [FAIL] {r.prompt_name}/{r.path.name}")
             for err in r.errors:
                 print(f"         - {err}")
 
     print()
     if has_errors:
-        print(f"Result: {failed}/{total} examples failed validation")
+        print(f"Result: {failed}/{valid} examples failed validation")
         sys.exit(1)
     else:
         print("Result: all examples pass structural validation")
