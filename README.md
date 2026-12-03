@@ -1,5 +1,12 @@
 # Prompt Library — Набор промптов для анализа проектной документации
 
+![Validate Examples](https://github.com/realrvs/prompt-library/actions/workflows/validate.yml/badge.svg)
+![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
+![Version](https://img.shields.io/badge/version-1.8.0-blue.svg)
+![Prompts](https://img.shields.io/badge/prompts-9-informational.svg)
+![Language](https://img.shields.io/badge/language-Russian-red.svg)
+![Made with Markdown](https://img.shields.io/badge/made%20with-Markdown-1f425f.svg)
+
 Библиотека из 9 промптов для LLM, предназначенных для глубокого анализа проектной документации на этапе планирования и запуска программ. Промпты спроектированы так, чтобы выявлять скрытые риски, конфликты и пробелы до того, как они приведут к проблемам в исполнении.
 
 Каждый промпт — самодостаточный Markdown-файл, готовый к копированию в LLM-чат.
